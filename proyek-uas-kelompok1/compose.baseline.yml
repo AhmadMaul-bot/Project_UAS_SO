@@ -1,0 +1,27 @@
+# BASELINE: konfigurasi bawaan yang lazim (tanpa batas sumber daya, root, tag latest, port terbuka)
+# Jalankan: docker compose -f compose.baseline.yml up -d
+name: toko
+services:
+  db:
+    image: postgres:16                       # SESUAIKAN bila kit memakai DB lain
+    environment:
+      POSTGRES_USER: toko
+      POSTGRES_PASSWORD: toko123             # plaintext (sengaja, untuk temuan sebelum)
+      POSTGRES_DB: toko
+    volumes:
+      - /srv/toko/db:/var/lib/postgresql/data
+  api:
+    image: toko-api:local                    # dibangun lewat scripts/build-api.sh (tanpa buildx)
+    build: ./toko-umkm/api
+    environment:
+      DATABASE_URL: postgresql://toko:toko123@db:5432/toko
+      CHECKOUT_MODE: naive                   # baca-lalu-tulis (rawan overselling) = kondisi awal
+    depends_on: [db]
+    ports: ["8080:8000"]                     # port API terbuka (temuan F-08)
+  nginx:
+    image: nginx:latest
+    ports: ["80:8080"]
+    volumes:
+      - ./toko-umkm/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /srv/toko/images:/usr/share/nginx/html/img:ro
+    depends_on: [api]

@@ -1,0 +1,60 @@
+# OPTIMASI + HARDENING: batas CPU/memori, non-root, cap_drop, rootfs read-only, versi dipatok,
+# port internal hanya ke loopback, kata sandi lewat berkas rahasia.
+# Jalankan: docker compose up -d   (pertama: mkdir secrets; lihat panduan Langkah 6)
+name: toko
+services:
+  db:
+    image: postgres:16-bookworm              # versi mayor dipatok, sama basis (glibc) dengan baseline
+    user: "999:999"                          # uid postgres; chown -R 999:999 /srv/toko/db
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp", "/run/postgresql"]
+    environment:
+      POSTGRES_USER: toko
+      POSTGRES_DB: toko
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - /srv/toko/db:/var/lib/postgresql/data
+    mem_limit: 384m
+    memswap_limit: 384m                      # tanpa swap: cegah thrashing, OOM terkendali (I-6)
+    cpus: 0.75
+    shm_size: 64m
+    command: ["postgres","-c","shared_buffers=96MB","-c","max_connections=100","-c","huge_pages=try"]
+  api:
+    image: toko-api:local                    # dibangun lewat scripts/build-api.sh (tanpa buildx)
+    build: ./toko-umkm/api
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      DATABASE_URL: postgresql://toko@db:5432/toko
+      CHECKOUT_MODE: atomic                                   # cek-dan-kurangi dalam satu perintah SQL
+      WEB_CONCURRENCY: "2"                                    # worker gunicorn (baseline: 1)
+    secrets: [db_password]
+    depends_on: [db]
+    ports: ["127.0.0.1:8080:8000"]           # hanya loopback; publik lewat Nginx
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1.0
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.27-alpine   # non-root, mendengarkan 8080 di dalam
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    ports: ["80:8080"]
+    volumes:
+      - ./toko-umkm/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /srv/toko/images:/usr/share/nginx/html/img:ro
+    depends_on: [api]
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+secrets:
+  db_password:
+    file: ./secrets/db_password
